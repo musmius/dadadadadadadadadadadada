@@ -1,0 +1,1350 @@
+-- ⚡ ULTRA AIM SYSTEM - TAKIZAWA FEATURE INTEGRATED ⚡
+-- 📦 LINORIA UI KÜTÜPHANESİ ENTEGRATED
+-- 🔄 ADVANCED REFRESH SYSTEM INTEGRATED
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local camera = Workspace.CurrentCamera
+
+-- Linoria kütüphanesini yükle
+local repo = 'https://raw.githubusercontent.com/violin-suzutsuki/LinoriaLib/main/'
+
+local Library = loadstring(game:HttpGet(repo .. 'Library.lua'))()
+local ThemeManager = loadstring(game:HttpGet(repo .. 'addons/ThemeManager.lua'))()
+local SaveManager = loadstring(game:HttpGet(repo .. 'addons/SaveManager.lua'))()
+
+-- ============================================
+-- 🎯 TAKIZAWA FEATURE
+-- ============================================
+local takizawaEnabled = false
+local takizawaDetectionRange = 75
+local takizawaLockTime = 0.3
+local takizawaInstantMode = true
+local takizawaAutoRelease = true
+local takizawaShowTargetInfo = true
+
+-- Takizawa variables
+local takizawaCurrentTarget = nil
+local takizawaIsLockedOn = false
+local takizawaLockStartTime = 0
+local takizawaTargetHistory = {}
+local takizawaLastKeyPress = 0
+local takizawaKeyCooldown = 0.1
+
+-- Takizawa colors
+local takizawaColors = {
+    background = Color3.fromRGB(15, 15, 25),
+    primary = Color3.fromRGB(0, 200, 255),
+    success = Color3.fromRGB(0, 255, 150),
+    warning = Color3.fromRGB(255, 200, 0),
+    danger = Color3.fromRGB(255, 50, 100),
+    text = Color3.fromRGB(255, 255, 255)
+}
+
+local takizawaLockEffect = nil
+
+-- 🚀 ULTRA FAST TARGET FINDING (75 STUD)
+local function takizawaFindBestTarget()
+    if not player.Character then return nil end
+    
+    local playerRoot = player.Character:FindFirstChild("HumanoidRootPart")
+    if not playerRoot then return nil end
+    
+    local bestTarget = nil
+    local bestScore = -math.huge
+    
+    local cameraCFrame = camera.CFrame
+    local cameraPosition = cameraCFrame.Position
+    local cameraLookVector = cameraCFrame.LookVector
+    
+    -- Scan all players
+    for _, enemy in ipairs(Players:GetPlayers()) do
+        if enemy ~= player and enemy.Character then
+            local enemyRoot = enemy.Character:FindFirstChild("HumanoidRootPart")
+            local enemyHumanoid = enemy.Character:FindFirstChild("Humanoid")
+            
+            if enemyRoot and enemyHumanoid and enemyHumanoid.Health > 0 then
+                local distance = (playerRoot.Position - enemyRoot.Position).Magnitude
+                
+                -- 75 STUD CHECK
+                if distance <= takizawaDetectionRange then
+                    -- Check if visible on screen
+                    local screenPoint, onScreen = camera:WorldToViewportPoint(enemyRoot.Position)
+                    
+                    if onScreen then
+                        -- Calculate score (proximity to center + distance)
+                        local screenCenter = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+                        local screenPos = Vector2.new(screenPoint.X, screenPoint.Y)
+                        local distanceToCenter = (screenPos - screenCenter).Magnitude
+                        
+                        -- Higher score = better target
+                        local score = (1000 - distanceToCenter) + (takizawaDetectionRange - distance) * 10
+                        
+                        if score > bestScore then
+                            bestScore = score
+                            bestTarget = {
+                                player = enemy,
+                                rootPart = enemyRoot,
+                                humanoid = enemyHumanoid,
+                                distance = distance,
+                                screenPos = screenPos,
+                                onScreen = onScreen,
+                                score = score
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+    
+    return bestTarget
+end
+
+-- ⚡ INSTANT LOCK
+local function performTakizawaInstantLock()
+    if not takizawaEnabled then return false end
+    
+    local now = tick()
+    if now - takizawaLastKeyPress < takizawaKeyCooldown then return false end
+    takizawaLastKeyPress = now
+    
+    local target = takizawaFindBestTarget()
+    
+    if target then
+        -- INSTANT LOCK
+        takizawaCurrentTarget = target
+        takizawaIsLockedOn = true
+        takizawaLockStartTime = now
+        
+        -- Direct camera to target
+        camera.CFrame = CFrame.new(camera.CFrame.Position, target.rootPart.Position)
+        
+        -- Add to target history
+        table.insert(takizawaTargetHistory, 1, {
+            name = target.player.Name,
+            time = now,
+            distance = math.floor(target.distance)
+        })
+        
+        if #takizawaTargetHistory > 10 then
+            table.remove(takizawaTargetHistory, 11)
+        end
+        
+        -- Visual feedback
+        takizawaCreateLockEffect()
+        
+        -- Auto unlock timer
+        if takizawaAutoRelease then
+            task.delay(takizawaLockTime, function()
+                if takizawaIsLockedOn and tick() - takizawaLockStartTime >= takizawaLockTime then
+                    takizawaReleaseLock()
+                end
+            end)
+        end
+        
+        return true
+    else
+        -- No target found message
+        takizawaCreateNoTargetEffect()
+        return false
+    end
+end
+
+-- 🔓 UNLOCK
+local function takizawaReleaseLock()
+    takizawaIsLockedOn = false
+    takizawaCurrentTarget = nil
+    
+    -- Clear visual effect
+    if takizawaLockEffect then
+        takizawaLockEffect:Destroy()
+        takizawaLockEffect = nil
+    end
+end
+
+-- ✨ LOCK EFFECT
+local function takizawaCreateLockEffect()
+    if takizawaLockEffect then
+        takizawaLockEffect:Destroy()
+    end
+    
+    local playerGui = player:WaitForChild("PlayerGui")
+    
+    takizawaLockEffect = Instance.new("ScreenGui")
+    takizawaLockEffect.Name = "TakizawaLockEffect"
+    takizawaLockEffect.ResetOnSpawn = false
+    takizawaLockEffect.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    takizawaLockEffect.Parent = playerGui
+    
+    -- Target marker
+    local targetMark = Instance.new("Frame")
+    targetMark.Size = UDim2.new(0, 40, 0, 40)
+    targetMark.Position = UDim2.new(0.5, -20, 0.5, -20)
+    targetMark.BackgroundTransparency = 1
+    targetMark.Parent = takizawaLockEffect
+    
+    local circle = Instance.new("ImageLabel")
+    circle.Size = UDim2.new(1, 0, 1, 0)
+    circle.BackgroundTransparency = 1
+    circle.Image = "rbxassetid://3570695787"
+    circle.ImageColor3 = takizawaColors.success
+    circle.ImageTransparency = 0.3
+    circle.Parent = targetMark
+    
+    -- Pulse effect
+    local pulse = Instance.new("UIScale")
+    pulse.Scale = 1
+    pulse.Parent = targetMark
+    
+    local tweenInfo = TweenInfo.new(0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, true)
+    local tween = TweenService:Create(pulse, tweenInfo, {Scale = 1.5})
+    tween:Play()
+    
+    -- Clear effect after 0.3 seconds
+    task.delay(0.3, function()
+        if takizawaLockEffect then
+            local fadeTween = TweenService:Create(circle, 
+                TweenInfo.new(0.2), 
+                {ImageTransparency = 1}
+            )
+            fadeTween:Play()
+            
+            task.delay(0.2, function()
+                if takizawaLockEffect then
+                    takizawaLockEffect:Destroy()
+                    takizawaLockEffect = nil
+                end
+            end)
+        end
+    end)
+end
+
+-- ⚠️ NO TARGET EFFECT
+local function takizawaCreateNoTargetEffect()
+    local playerGui = player:WaitForChild("PlayerGui")
+    
+    local noTargetGui = Instance.new("ScreenGui")
+    noTargetGui.Name = "TakizawaNoTargetEffect"
+    noTargetGui.ResetOnSpawn = false
+    noTargetGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    noTargetGui.Parent = playerGui
+    
+    local warning = Instance.new("TextLabel")
+    warning.Size = UDim2.new(0, 200, 0, 40)
+    warning.Position = UDim2.new(0.5, -100, 0.5, -20)
+    warning.BackgroundTransparency = 1
+    warning.Text = "⚠️ NO TARGET WITHIN 75 STUD"
+    warning.TextColor3 = takizawaColors.warning
+    warning.Font = Enum.Font.SourceSansBold
+    warning.TextSize = 18
+    warning.Parent = noTargetGui
+    
+    task.delay(0.5, function()
+        local fadeTween = TweenService:Create(warning, 
+            TweenInfo.new(0.3), 
+            {TextTransparency = 1}
+        )
+        fadeTween:Play()
+        
+        task.delay(0.3, function()
+            noTargetGui:Destroy()
+        end)
+    end)
+end
+
+-- 🔄 TAKIZAWA ULTRA FAST UPDATE LOOP
+local takizawaUltraFastConnection = nil
+
+local function startTakizawaUltraFastLoop()
+    if takizawaUltraFastConnection then
+        takizawaUltraFastConnection:Disconnect()
+    end
+    
+    takizawaUltraFastConnection = RunService.Heartbeat:Connect(function(deltaTime)
+        if not takizawaEnabled then return end
+        
+        -- Update camera when locked
+        if takizawaIsLockedOn and takizawaCurrentTarget and takizawaCurrentTarget.rootPart then
+            -- Check target validity
+            if not takizawaCurrentTarget.humanoid or takizawaCurrentTarget.humanoid.Health <= 0 then
+                takizawaReleaseLock()
+            else
+                -- INSTANTLY direct camera to target
+                camera.CFrame = CFrame.new(camera.CFrame.Position, takizawaCurrentTarget.rootPart.Position)
+                
+                -- Update distance
+                if player.Character then
+                    local playerRoot = player.Character:FindFirstChild("HumanoidRootPart")
+                    if playerRoot then
+                        takizawaCurrentTarget.distance = (playerRoot.Position - takizawaCurrentTarget.rootPart.Position).Magnitude
+                        
+                        -- Unlock if distance exceeds 90 stud
+                        if takizawaCurrentTarget.distance > takizawaDetectionRange * 1.2 then
+                            takizawaReleaseLock()
+                        end
+                    end
+                end
+            end
+        end
+        
+        -- Auto unlock check
+        if takizawaIsLockedOn and takizawaAutoRelease then
+            if tick() - takizawaLockStartTime >= takizawaLockTime then
+                takizawaReleaseLock()
+            end
+        end
+    end)
+end
+
+-- 🎮 TAKIZAWA TOGGLE
+local function toggleTakizawa()
+    takizawaEnabled = not takizawaEnabled
+    
+    if takizawaEnabled then
+        startTakizawaUltraFastLoop()
+    else
+        takizawaReleaseLock()
+        if takizawaUltraFastConnection then
+            takizawaUltraFastConnection:Disconnect()
+            takizawaUltraFastConnection = nil
+        end
+    end
+    
+    return takizawaEnabled
+end
+
+-- ============================================
+-- 🎯 MAIN AIM SYSTEM
+-- ============================================
+
+-- Hitbox Visualization
+local hitboxColor = Color3.fromRGB(255, 0, 0)
+local hitboxColorsList = {
+    ["Red"] = Color3.fromRGB(255, 0, 0),
+    ["Blue"] = Color3.fromRGB(0, 0, 255),
+    ["Green"] = Color3.fromRGB(0, 255, 0)
+}
+local hitboxVisibleTime = 0.5
+local hitboxConnections = {}
+local hitboxEnabled = false
+
+local function setupHitboxVisualization()
+    for _, conn in ipairs(hitboxConnections) do
+        conn:Disconnect()
+    end
+    hitboxConnections = {}
+    
+    if not hitboxEnabled then return end
+    
+    local hitboxesFolder = Workspace:FindFirstChild("Hitboxes")
+    if not hitboxesFolder then 
+        return 
+    end
+    
+    local function processPart(part)
+        if part and part:IsA("BasePart") then
+            pcall(function()
+                part.CanCollide = false
+                
+                local box = Instance.new("SelectionBox")
+                box.Adornee = part
+                box.Color3 = hitboxColor
+                box.LineThickness = 0.05
+                box.SurfaceTransparency = 1
+                box.Parent = part
+                
+                task.wait(hitboxVisibleTime)
+                
+                if box then
+                    box:Destroy()
+                end
+            end)
+        end
+    end
+    
+    for _, part in ipairs(hitboxesFolder:GetDescendants()) do
+        if part:IsA("BasePart") then
+            task.spawn(processPart, part)
+        end
+    end
+    
+    local conn = hitboxesFolder.DescendantAdded:Connect(function(part)
+        if part:IsA("BasePart") then
+            task.spawn(processPart, part)
+        end
+    end)
+    table.insert(hitboxConnections, conn)
+end
+
+local function toggleHitboxes()
+    hitboxEnabled = not hitboxEnabled
+    
+    if hitboxEnabled then
+        setupHitboxVisualization()
+    else
+        for _, conn in ipairs(hitboxConnections) do
+            conn:Disconnect()
+        end
+        hitboxConnections = {}
+    end
+    
+    return hitboxEnabled
+end
+
+-- Settings
+local aimEnabled = false
+local showCircle = false
+local circleRadius = 210
+local aimStrength = 0.04
+local customFOV = 110
+local overlookOffset = 8.5
+local minFOV, maxFOVLimit = 30, 120
+local minOverlook, maxOverlook = -10, 25
+local predictionCoefficient = 0.5
+local maxPredictionCoefficient = 1.0
+local minPredictionCoefficient = 0.1
+local maxDistance = 800
+
+-- Player Targeting System
+local targetPlayers = {}
+local whitelist = {}
+
+-- Target mode değişkeni
+local targetMode = "All" -- "All" veya "Selected"
+local selectedPlayers = {}
+
+local function addTarget(plr)
+    if plr and plr:IsA("Player") then
+        -- Whitelist'teki oyuncuyu targetlayamaz
+        if whitelist[plr] then
+            print(plr.Name .. " is whitelisted and cannot be targeted")
+            return false
+        end
+        
+        if not targetPlayers[plr] then
+            targetPlayers[plr] = true
+            selectedPlayers[plr] = true
+            print("Added target: " .. plr.Name)
+            return true
+        end
+    end
+    return false
+end
+
+local function removeTarget(plr)
+    if targetPlayers[plr] then
+        targetPlayers[plr] = nil
+        selectedPlayers[plr] = nil
+        print("Removed target: " .. plr.Name)
+        return true
+    end
+    return false
+end
+
+local function clearTargets()
+    targetPlayers = {}
+    selectedPlayers = {}
+    print("All targets cleared")
+end
+
+local function getTargetCount()
+    local count = 0
+    for _ in pairs(selectedPlayers) do
+        count = count + 1
+    end
+    return count
+end
+
+-- Whitelist fonksiyonları
+local function addToWhitelist(plr)
+    if plr and plr:IsA("Player") then
+        if not whitelist[plr] then
+            whitelist[plr] = true
+            -- Aynı oyuncu target listesinde varsa kaldır
+            if targetPlayers[plr] then
+                removeTarget(plr)
+            end
+            print("Added to whitelist: " .. plr.Name)
+            return true
+        end
+    end
+    return false
+end
+
+local function removeFromWhitelist(plr)
+    if whitelist[plr] then
+        whitelist[plr] = nil
+        print("Removed from whitelist: " .. plr.Name)
+        return true
+    end
+    return false
+end
+
+local function clearWhitelist()
+    whitelist = {}
+    print("Whitelist cleared")
+end
+
+-- Circle
+local aimCircleFrame = nil
+local predictionPoint = nil
+
+local function createAimCircle()
+    local playerGui = player:WaitForChild("PlayerGui")
+    
+    local existingCircle = playerGui:FindFirstChild("AimCircleUI")
+    if existingCircle then existingCircle:Destroy() end
+    
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "AimCircleUI"
+    screenGui.ResetOnSpawn = false
+    screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    screenGui.Parent = playerGui
+    
+    aimCircleFrame = Instance.new("Frame")
+    aimCircleFrame.Name = "AimCircle"
+    aimCircleFrame.Size = UDim2.new(0, circleRadius * 2, 0, circleRadius * 2)
+    aimCircleFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+    aimCircleFrame.Position = UDim2.new(0.5, 0, 0.5, 0)
+    aimCircleFrame.BackgroundTransparency = 1
+    aimCircleFrame.BorderSizePixel = 0
+    aimCircleFrame.Visible = showCircle
+    aimCircleFrame.Parent = screenGui
+    
+    local circle = Instance.new("Frame")
+    circle.Name = "Circle"
+    circle.Size = UDim2.new(1, 0, 1, 0)
+    circle.BackgroundTransparency = 1
+    circle.Parent = aimCircleFrame
+    
+    local UICorner = Instance.new("UICorner")
+    UICorner.CornerRadius = UDim.new(1, 0)
+    UICorner.Parent = circle
+    
+    local UIStroke = Instance.new("UIStroke")
+    UIStroke.Color = Color3.fromRGB(48, 255, 119)
+    UIStroke.Thickness = 2
+    UIStroke.Transparency = 0.6
+    UIStroke.Parent = circle
+    
+    predictionPoint = Instance.new("Frame")
+    predictionPoint.Name = "PredictionCircle"
+    predictionPoint.Size = UDim2.new(0, 12, 0, 12)
+    predictionPoint.AnchorPoint = Vector2.new(0.5, 0.5)
+    predictionPoint.Position = UDim2.new(0.5, 0, 0.5, 0)
+    predictionPoint.BackgroundColor3 = Color3.fromRGB(255, 50, 50)
+    predictionPoint.BackgroundTransparency = 0.3
+    predictionPoint.BorderSizePixel = 0
+    predictionPoint.Visible = false
+    predictionPoint.Parent = circle
+    
+    local predictionCorner = Instance.new("UICorner")
+    predictionCorner.CornerRadius = UDim.new(1, 0)
+    predictionCorner.Parent = predictionPoint
+    
+    return aimCircleFrame
+end
+
+local function updateCircleSize()
+    if aimCircleFrame then
+        aimCircleFrame.Size = UDim2.new(0, circleRadius * 2, 0, circleRadius * 2)
+    end
+end
+
+local function updateCircleVisibility()
+    if aimCircleFrame then
+        aimCircleFrame.Visible = showCircle
+        if predictionPoint then
+            predictionPoint.Visible = showCircle and aimEnabled
+        end
+    end
+end
+
+local function updateCircleColor(color, transparency)
+    if aimCircleFrame then
+        local circle = aimCircleFrame:FindFirstChild("Circle")
+        if circle then
+            local stroke = circle:FindFirstChild("UIStroke")
+            if stroke then
+                stroke.Color = color
+                stroke.Transparency = transparency
+            end
+        end
+    end
+end
+
+local function updatePredictionPoint(screenPosition)
+    if not aimCircleFrame or not showCircle or not predictionPoint then return end
+    
+    if screenPosition and aimEnabled then
+        local screenCenter = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+        local offset = screenPosition - screenCenter
+        
+        local maxOffset = circleRadius - 6
+        if offset.Magnitude > maxOffset then
+            offset = offset.Unit * maxOffset
+        end
+        
+        predictionPoint.Position = UDim2.new(0.5, offset.X, 0.5, offset.Y)
+        predictionPoint.Visible = true
+    else
+        predictionPoint.Visible = false
+    end
+end
+
+-- Prediction System
+local function predictPosition(currentPos, velocity, predictionCoefficient)
+    return Vector3.new(
+        currentPos.X + (velocity.X * predictionCoefficient),
+        currentPos.Y,
+        currentPos.Z + (velocity.Z * predictionCoefficient)
+    )
+end
+
+-- Target Finding and Prediction
+local function getScreenPosition(position)
+    local vector, onScreen = camera:WorldToViewportPoint(position)
+    return Vector2.new(vector.X, vector.Y), onScreen, vector.Z
+end
+
+local function getCharactersInCircle()
+    local targets = {}
+    local screenCenter = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+    
+    local function processPlayer(plr)
+        if plr and plr.Character then
+            local humanoid = plr.Character:FindFirstChild("Humanoid")
+            local rootPart = plr.Character:FindFirstChild("HumanoidRootPart")
+            
+            if humanoid and humanoid.Health > 0 and rootPart then
+                -- Whitelist kontrolü
+                if whitelist[plr] then
+                    return -- Whitelist'teki oyuncuyu atla
+                end
+                
+                local screenPos, onScreen, depth = getScreenPosition(rootPart.Position)
+                
+                if onScreen and depth > 0 then
+                    local distanceToCenter = (screenPos - screenCenter).Magnitude
+                    
+                    if distanceToCenter <= circleRadius then
+                        local realDistance = (rootPart.Position - camera.CFrame.Position).Magnitude
+                        if realDistance <= maxDistance then
+                            
+                            local predictedPosition = predictPosition(
+                                rootPart.Position,
+                                rootPart.Velocity,
+                                predictionCoefficient
+                            )
+                            
+                            local predictedScreenPos, predictedOnScreen = getScreenPosition(predictedPosition)
+                            
+                            table.insert(targets, {
+                                player = plr,
+                                rootPart = rootPart,
+                                predictedPosition = predictedPosition,
+                                predictedScreenPos = predictedScreenPos,
+                                predictedOnScreen = predictedOnScreen,
+                                velocity = rootPart.Velocity,
+                                distanceToCenter = distanceToCenter,
+                                realDistance = realDistance,
+                                screenPos = screenPos,
+                                onScreen = onScreen
+                            })
+                        end
+                    end
+                end
+            end
+        end
+    end
+    
+    local targetCount = getTargetCount()
+    
+    -- Target seçilmişse sadece seçili oyuncuları hedefle
+    if targetCount > 0 then
+        for plr, _ in pairs(selectedPlayers) do
+            if plr and plr:IsA("Player") then
+                processPlayer(plr)
+            end
+        end
+    else
+        -- Target seçilmemişse hiçbir oyuncuyu hedefleme
+        return {}
+    end
+    
+    table.sort(targets, function(a, b)
+        return a.distanceToCenter < b.distanceToCenter
+    end)
+    
+    return targets
+end
+
+local function smoothAimToPosition(targetPosition)
+    local currentCFrame = camera.CFrame
+    local currentLook = currentCFrame.LookVector
+    local targetDirection = (targetPosition - currentCFrame.Position).Unit
+    
+    local smoothedDirection = currentLook:Lerp(targetDirection, aimStrength)
+    
+    local currentCamPos = currentCFrame.Position
+    local newCamPos = Vector3.new(
+        currentCamPos.X,
+        currentCamPos.Y + overlookOffset,
+        currentCamPos.Z
+    )
+    
+    return CFrame.new(newCamPos, newCamPos + smoothedDirection)
+end
+
+-- ============================================
+-- 🔄 ADVANCED REFRESH SYSTEM - DÜZELTİLDİ
+-- ============================================
+
+-- Oyuncu listesini al
+local function getCurrentPlayerOptions()
+    local playerNames = {}
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= player then
+            table.insert(playerNames, p.Name)
+        end
+    end
+    
+    table.sort(playerNames, function(a, b)
+        return a:lower() < b:lower()
+    end)
+    
+    if #playerNames == 0 then
+        table.insert(playerNames, "No players online")
+    end
+    return playerNames
+end
+
+-- UI Global Değişkenler
+local TargetDropdown, WhitelistDropdown, TargetModeToggle
+local currentTargetSelections = {}
+local currentWhitelistSelections = {}
+local AimbotStateLabelRef
+
+-- DÜZELTME: Manual refresh fonksiyonu (otomatik refresh KAPALI)
+local function manualRefreshDropdown()
+    local playerOptions = getCurrentPlayerOptions()
+    
+    -- Target dropdown'ı güncelle
+    if TargetDropdown then
+        -- Sadece dropdown değerlerini güncelle, seçimleri DEĞİŞTİRME
+        TargetDropdown.Values = playerOptions
+        TargetDropdown:SetValues()
+        
+        -- Mevcut seçimleri koru
+        local validSelections = {}
+        local selectionsTable = {}
+        
+        for _, selection in ipairs(currentTargetSelections) do
+            if table.find(playerOptions, selection) then
+                table.insert(validSelections, selection)
+                selectionsTable[selection] = true
+            else
+                -- Oyundan çıkan oyuncuyu listelerden kaldır
+                local plr = Players:FindFirstChild(selection)
+                if plr then
+                    removeTarget(plr)
+                end
+            end
+        end
+        
+        currentTargetSelections = validSelections
+        if #validSelections > 0 then
+            TargetDropdown:SetValue(selectionsTable)
+        end
+    end
+    
+    -- Whitelist dropdown'ı güncelle
+    if WhitelistDropdown then
+        -- Sadece dropdown değerlerini güncelle, seçimleri DEĞİŞTİRME
+        WhitelistDropdown.Values = playerOptions
+        WhitelistDropdown:SetValues()
+        
+        -- Mevcut seçimleri koru
+        local validSelections = {}
+        local selectionsTable = {}
+        
+        for _, selection in ipairs(currentWhitelistSelections) do
+            if table.find(playerOptions, selection) then
+                table.insert(validSelections, selection)
+                selectionsTable[selection] = true
+            else
+                -- Oyundan çıkan oyuncuyu whitelist'ten kaldır
+                local plr = Players:FindFirstChild(selection)
+                if plr then
+                    removeFromWhitelist(plr)
+                end
+            end
+        end
+        
+        currentWhitelistSelections = validSelections
+        if #validSelections > 0 then
+            WhitelistDropdown:SetValue(selectionsTable)
+        end
+    end
+end
+
+-- Oyunculardaki değişiklikleri dinle (SADECE yeni oyuncu geldiğinde veya çıktığında)
+local function setupPlayerListeners()
+    Players.PlayerAdded:Connect(function(plr)
+        task.wait(1)
+        manualRefreshDropdown()
+    end)
+    
+    Players.PlayerRemoving:Connect(function(plr)
+        task.wait(0.5)
+        manualRefreshDropdown()
+    end)
+end
+
+-- Create Linoria UI
+local function createLinoriaUI()
+    -- Create Window
+    local Window = Library:CreateWindow({
+        Title = 'ZONGLI HUB - RO-GHOUL',
+        Center = true,
+        AutoShow = true,
+        TabPadding = 8,
+        MenuFadeTime = 0.2
+    })
+    
+    local Tabs = {
+        Main = Window:AddTab('Main'),
+        Characters = Window:AddTab('Characters'),
+        Keybinds = Window:AddTab('Keybinds')
+    }
+    
+    -- Main Tab Sections
+    local AimbotSection = Tabs.Main:AddLeftGroupbox('Aimbot Settings')
+    
+    AimbotSection:AddLabel('Press Right Alt to toggle aimbot')
+    AimbotStateLabelRef = AimbotSection:AddLabel('Aimbot Status: DISABLED')
+    
+    local FOVSlider = AimbotSection:AddSlider('FOVSlider', {
+        Text = 'Field of View',
+        Default = customFOV,
+        Min = minFOV,
+        Max = maxFOVLimit,
+        Rounding = 0,
+        Compact = false,
+    })
+    
+    FOVSlider:OnChanged(function(Value)
+        customFOV = Value
+    end)
+    
+    local OverlookSlider = AimbotSection:AddSlider('OverlookSlider', {
+        Text = 'Overlook Offset',
+        Default = overlookOffset,
+        Min = minOverlook,
+        Max = maxOverlook,
+        Rounding = 1,
+        Compact = false,
+    })
+    
+    OverlookSlider:OnChanged(function(Value)
+        overlookOffset = Value
+    end)
+    
+    local CircleRadiusSlider = AimbotSection:AddSlider('CircleRadiusSlider', {
+        Text = 'Circle Radius',
+        Default = circleRadius,
+        Min = 50,
+        Max = 300,
+        Rounding = 0,
+        Compact = false,
+    })
+    
+    CircleRadiusSlider:OnChanged(function(Value)
+        circleRadius = Value
+        updateCircleSize()
+    end)
+    
+    local CircleToggle = AimbotSection:AddToggle('CircleToggle', {
+        Text = 'Show Circle',
+        Default = showCircle,
+        Callback = function(Value)
+            showCircle = Value
+            updateCircleVisibility()
+        end,
+    })
+    
+    local AimStrengthSlider = AimbotSection:AddSlider('AimStrengthSlider', {
+        Text = 'Aim Strength',
+        Default = aimStrength,
+        Min = 0.01,
+        Max = 1.0,
+        Rounding = 2,
+        Compact = false,
+    })
+    
+    AimStrengthSlider:OnChanged(function(Value)
+        aimStrength = Value
+    end)
+    
+    local PredictionSlider = AimbotSection:AddSlider('PredictionSlider', {
+        Text = 'Prediction Coefficient',
+        Default = predictionCoefficient,
+        Min = minPredictionCoefficient,
+        Max = maxPredictionCoefficient,
+        Rounding = 2,
+        Compact = false,
+    })
+    
+    PredictionSlider:OnChanged(function(Value)
+        predictionCoefficient = Value
+    end)
+    
+    local DistanceSlider = AimbotSection:AddSlider('DistanceSlider', {
+        Text = 'Max Distance',
+        Default = maxDistance,
+        Min = 100,
+        Max = 2000,
+        Rounding = 0,
+        Compact = false,
+    })
+    
+    DistanceSlider:OnChanged(function(Value)
+        maxDistance = Value
+    end)
+    
+    -- Target Selection Section
+    local TargetSection = Tabs.Main:AddRightGroupbox('Target Selection')
+    
+    -- İlk oyuncu listesini al
+    local playerOptions = getCurrentPlayerOptions()
+    
+    TargetModeToggle = TargetSection:AddToggle('TargetModeToggle', {
+        Text = 'Target All Players',
+        Default = true,
+        Callback = function(Value)
+            if Value then
+                targetMode = "All"
+                print("Target Mode: All Players")
+            else
+                targetMode = "Selected"
+                print("Target Mode: Selected Players Only")
+            end
+        end,
+    })
+    
+    TargetDropdown = TargetSection:AddDropdown('TargetDropdown', {
+        Values = playerOptions,
+        Default = {},
+        Multi = true,
+        Text = 'Select Target',
+        Tooltip = 'Select specific players to target',
+        Callback = function(Value)
+            -- Tüm hedefleri temizle
+            clearTargets()
+            currentTargetSelections = {}
+            
+            -- Yeni seçimleri ekle
+            for option, selected in pairs(Value) do
+                if selected and option ~= "No players online" then
+                    local plr = Players:FindFirstChild(option)
+                    if plr then
+                        -- Whitelist kontrolü
+                        if not whitelist[plr] then
+                            if addTarget(plr) then
+                                table.insert(currentTargetSelections, option)
+                            end
+                        else
+                            print(plr.Name .. " is whitelisted and cannot be targeted")
+                        end
+                    end
+                end
+            end
+            
+            print("Selected targets: " .. table.concat(currentTargetSelections, ", "))
+        end,
+    })
+    
+    WhitelistDropdown = TargetSection:AddDropdown('WhitelistDropdown', {
+        Values = playerOptions,
+        Default = {},
+        Multi = true,
+        Text = 'Whitelist Players',
+        Tooltip = 'Select players to whitelist',
+        Callback = function(Value)
+            -- Tüm whitelist'i temizle
+            clearWhitelist()
+            currentWhitelistSelections = {}
+            
+            -- Yeni seçimleri ekle
+            for option, selected in pairs(Value) do
+                if selected and option ~= "No players online" then
+                    local plr = Players:FindFirstChild(option)
+                    if plr then
+                        if addToWhitelist(plr) then
+                            table.insert(currentWhitelistSelections, option)
+                        end
+                    end
+                end
+            end
+            
+            -- Whitelist'e eklenenleri target listesinden kaldır
+            for _, selection in ipairs(currentTargetSelections) do
+                local plr = Players:FindFirstChild(selection)
+                if plr and whitelist[plr] then
+                    removeTarget(plr)
+                end
+            end
+            
+            -- Target dropdown'ı güncelle
+            if TargetDropdown then
+                local newSelections = {}
+                local newSelectionsTable = {}
+                for _, selection in ipairs(currentTargetSelections) do
+                    local plr = Players:FindFirstChild(selection)
+                    if plr and not whitelist[plr] then
+                        table.insert(newSelections, selection)
+                        newSelectionsTable[selection] = true
+                    end
+                end
+                currentTargetSelections = newSelections
+                TargetDropdown:SetValue(newSelectionsTable)
+            end
+            
+            print("Whitelisted players: " .. table.concat(currentWhitelistSelections, ", "))
+        end,
+    })
+    
+    TargetSection:AddButton('Refresh Target List', function()
+        manualRefreshDropdown()
+        print("Target list manually refreshed")
+    end)
+    
+    TargetSection:AddButton('Clear All Targets', function()
+        clearTargets()
+        currentTargetSelections = {}
+        if TargetDropdown then
+            TargetDropdown:SetValue({})
+        end
+        print("All targets cleared")
+    end)
+    
+    TargetSection:AddButton('Clear Whitelist', function()
+        clearWhitelist()
+        currentWhitelistSelections = {}
+        if WhitelistDropdown then
+            WhitelistDropdown:SetValue({})
+        end
+        print("Whitelist cleared")
+    end)
+    
+    -- Hitbox Visualization Section
+    local HitboxSection = Tabs.Main:AddRightGroupbox('Hitbox Visualization')
+    
+    local HitboxesToggle = HitboxSection:AddToggle('HitboxesToggle', {
+        Text = 'Enable Hitboxes',
+        Default = hitboxEnabled,
+        Callback = function(Value)
+            hitboxEnabled = toggleHitboxes()
+        end,
+    })
+    
+    local HitboxColorDropdown = HitboxSection:AddDropdown('HitboxColorDropdown', {
+        Values = {'Red', 'Blue', 'Green'},
+        Default = 'Red',
+        Multi = false,
+        Text = 'Hitbox Color',
+        Tooltip = 'Select hitbox color',
+        Callback = function(Option)
+            if hitboxColorsList[Option] then
+                hitboxColor = hitboxColorsList[Option]
+                if hitboxEnabled then
+                    setupHitboxVisualization()
+                end
+            end
+        end,
+    })
+    
+    local HitboxTimeSlider = HitboxSection:AddSlider('HitboxTimeSlider', {
+        Text = 'Hitbox Display Time',
+        Default = hitboxVisibleTime,
+        Min = 0.1,
+        Max = 2.0,
+        Rounding = 1,
+        Compact = false,
+    })
+    
+    HitboxTimeSlider:OnChanged(function(Value)
+        hitboxVisibleTime = Value
+        if hitboxEnabled then
+            setupHitboxVisualization()
+        end
+    end)
+    
+    -- Characters Tab - Takizawa Feature
+    local TakizawaSection = Tabs.Characters:AddLeftGroupbox('Takizawa Feature')
+    
+    local TakizawaToggle = TakizawaSection:AddToggle('TakizawaToggle', {
+        Text = 'Enable Takizawa',
+        Default = takizawaEnabled,
+        Callback = function(Value)
+            takizawaEnabled = toggleTakizawa()
+        end,
+    })
+    
+    local DetectionRangeSlider = TakizawaSection:AddSlider('DetectionRangeSlider', {
+        Text = 'Detection Range',
+        Default = takizawaDetectionRange,
+        Min = 25,
+        Max = 200,
+        Rounding = 0,
+        Compact = false,
+    })
+    
+    DetectionRangeSlider:OnChanged(function(Value)
+        takizawaDetectionRange = Value
+    end)
+    
+    local LockTimeSlider = TakizawaSection:AddSlider('LockTimeSlider', {
+        Text = 'Lock Time',
+        Default = takizawaLockTime,
+        Min = 0.1,
+        Max = 5.0,
+        Rounding = 1,
+        Compact = false,
+    })
+    
+    LockTimeSlider:OnChanged(function(Value)
+        takizawaLockTime = Value
+    end)
+    
+    local InstantModeToggle = TakizawaSection:AddToggle('InstantModeToggle', {
+        Text = 'Instant Mode',
+        Default = takizawaInstantMode,
+        Callback = function(Value)
+            takizawaInstantMode = Value
+        end,
+    })
+    
+    local AutoReleaseToggle = TakizawaSection:AddToggle('AutoReleaseToggle', {
+        Text = 'Auto Release',
+        Default = takizawaAutoRelease,
+        Callback = function(Value)
+            takizawaAutoRelease = Value
+        end,
+    })
+    
+    -- Keybinds Tab
+    local KeybindsSection = Tabs.Keybinds:AddLeftGroupbox('Keybind Settings')
+    KeybindsSection:AddLabel('Right Alt: Toggle Aimbot')
+    KeybindsSection:AddLabel('Right Shift: Toggle UI')
+   
+   
+    
+    -- Menu Section
+    local MenuSection = Tabs.Main:AddRightGroupbox('Menu')
+    MenuSection:AddLabel('UI Toggle: Right Shift')
+    
+    local MenuKeybind = MenuSection:AddLabel('Menu Keybind'):AddKeyPicker('MenuKeybind', { 
+        Default = 'RightShift', 
+        NoUI = true, 
+        Text = 'Menu keybind' 
+    })
+    
+    -- UI Settings
+    Library.KeybindFrame.Visible = false
+    
+   
+    
+    ThemeManager:SetLibrary(Library)
+    SaveManager:SetLibrary(Library)
+    
+    SaveManager:IgnoreThemeSettings()
+    SaveManager:SetIgnoreIndexes({ 'MenuKeybind' })
+    
+    ThemeManager:SetFolder('UltraAimSystem')
+    SaveManager:SetFolder('UltraAimSystem/Config')
+    
+    SaveManager:BuildConfigSection(Tabs.Main)
+    ThemeManager:ApplyToTab(Tabs.Main)
+    
+    Library.ToggleKeybind = MenuKeybind
+    
+    return Window, AimbotStateLabelRef
+end
+
+-- Aimbot durumunu güncelle
+local function updateAimbotStatus()
+    if AimbotStateLabelRef then
+        pcall(function()
+            AimbotStateLabelRef:SetText('Aimbot Status: ' .. (aimEnabled and 'ENABLED' or 'DISABLED'))
+        end)
+    end
+end
+
+-- Input System
+UserInputService.InputBegan:Connect(function(input, gameProcessed)
+    if gameProcessed then return end
+    
+    -- Takizawa key controls
+    if input.KeyCode == Enum.KeyCode.E or input.KeyCode == Enum.KeyCode.R then
+        if takizawaEnabled then
+            performTakizawaInstantLock()
+        end
+    end
+    
+    -- Main aim system controls
+    if input.KeyCode == Enum.KeyCode.RightAlt or input.KeyCode == Enum.KeyCode.LeftAlt then
+        aimEnabled = not aimEnabled
+        updateAimbotStatus()
+        print("Aimbot toggled: " .. tostring(aimEnabled))
+        
+    elseif input.KeyCode == Enum.KeyCode.RightShift then
+        Library:ToggleUI()
+        
+    elseif input.KeyCode == Enum.KeyCode.Delete then
+        clearTargets()
+        
+    elseif input.KeyCode == Enum.KeyCode.PageUp then
+        overlookOffset = math.clamp(overlookOffset + 2.0, minOverlook, maxOverlook)
+        
+    elseif input.KeyCode == Enum.KeyCode.PageDown then
+        overlookOffset = math.clamp(overlookOffset - 2.0, minOverlook, maxOverlook)
+        
+    elseif input.KeyCode == Enum.KeyCode.Home then
+        overlookOffset = 8.5
+        
+    elseif input.KeyCode == Enum.KeyCode.Insert then
+        predictionCoefficient = math.clamp(predictionCoefficient + 0.1, minPredictionCoefficient, maxPredictionCoefficient)
+        
+    elseif input.KeyCode == Enum.KeyCode.End then
+        predictionCoefficient = math.clamp(predictionCoefficient - 0.1, minPredictionCoefficient, maxPredictionCoefficient)
+    end
+end)
+
+-- Initialize
+createAimCircle()
+local Window, AimbotStateLabelRef = createLinoriaUI()
+setupHitboxVisualization()
+setupPlayerListeners()
+
+-- İlk güncellemeyi yap
+task.wait(1)
+manualRefreshDropdown()
+
+-- DÜZELTME: Otomatik refresh loop KAPATILDI
+-- Artık sadece oyuncu eklenip çıktığında refresh yapılıyor
+-- Her 5 saniyede bir refresh yapmıyor
+
+-- Aimbot durumunu periyodik güncelle
+task.spawn(function()
+    while task.wait(0.5) do
+        updateAimbotStatus()
+    end
+end)
+
+-- FOV uygulama loop
+RunService.RenderStepped:Connect(function()
+    pcall(function()
+        -- FOV uygula
+        camera.FieldOfView = customFOV
+        
+        if aimCircleFrame then
+            aimCircleFrame.Visible = showCircle
+        end
+        
+        -- Aimbot aktifse çalışsın
+        if aimEnabled then
+            -- Target mode'a göre hedefleme yap
+            local targets
+            
+            if targetMode == "All" then
+                -- Tüm oyuncuları hedefle (whitelist hariç)
+                local screenCenter = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y / 2)
+                local allTargets = {}
+                
+                for _, plr in ipairs(Players:GetPlayers()) do
+                    if plr ~= player and not whitelist[plr] and plr.Character then
+                        local humanoid = plr.Character:FindFirstChild("Humanoid")
+                        local rootPart = plr.Character:FindFirstChild("HumanoidRootPart")
+                        
+                        if humanoid and humanoid.Health > 0 and rootPart then
+                            local screenPos, onScreen, depth = getScreenPosition(rootPart.Position)
+                            
+                            if onScreen and depth > 0 then
+                                local distanceToCenter = (screenPos - screenCenter).Magnitude
+                                
+                                if distanceToCenter <= circleRadius then
+                                    local realDistance = (rootPart.Position - camera.CFrame.Position).Magnitude
+                                    if realDistance <= maxDistance then
+                                        
+                                        local predictedPosition = predictPosition(
+                                            rootPart.Position,
+                                            rootPart.Velocity,
+                                            predictionCoefficient
+                                        )
+                                        
+                                        local predictedScreenPos, predictedOnScreen = getScreenPosition(predictedPosition)
+                                        
+                                        table.insert(allTargets, {
+                                            player = plr,
+                                            rootPart = rootPart,
+                                            predictedPosition = predictedPosition,
+                                            predictedScreenPos = predictedScreenPos,
+                                            predictedOnScreen = predictedOnScreen,
+                                            velocity = rootPart.Velocity,
+                                            distanceToCenter = distanceToCenter,
+                                            realDistance = realDistance,
+                                            screenPos = screenPos,
+                                            onScreen = onScreen
+                                        })
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+                
+                table.sort(allTargets, function(a, b)
+                    return a.distanceToCenter < b.distanceToCenter
+                end)
+                
+                targets = allTargets
+            else
+                -- Sadece seçili oyuncuları hedefle
+                targets = getCharactersInCircle()
+            end
+            
+            if #targets > 0 then
+                local bestTarget = targets[1]
+                
+                camera.CFrame = smoothAimToPosition(bestTarget.predictedPosition)
+                
+                local predictedScreenPos = bestTarget.predictedScreenPos
+                local predictedOnScreen = bestTarget.predictedOnScreen
+                
+                if predictedScreenPos and predictedOnScreen then
+                    updatePredictionPoint(predictedScreenPos)
+                    updateCircleColor(Color3.fromRGB(255, 50, 50), 0.3)
+                else
+                    updatePredictionPoint(bestTarget.screenPos)
+                    updateCircleColor(Color3.fromRGB(255, 150, 50), 0.3)
+                end
+            else
+                -- Aimbot aktif ama hedef yok
+                updateCircleColor(Color3.fromRGB(48, 255, 119), 0.6)
+                updatePredictionPoint(nil)
+            end
+        else
+            -- Aimbot kapalı
+            updateCircleColor(Color3.fromRGB(48, 255, 119), 0.8)
+            updatePredictionPoint(nil)
+        end
+    end)
+end)
+
